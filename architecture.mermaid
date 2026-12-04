@@ -1,0 +1,20 @@
+flowchart TD
+    A[Shopkeeper speaks] --> B[Next.js voice client]
+    B <--> C[FastAPI WebSocket]
+    C <--> D[Gemini Live API]
+    D --> E[Extract transaction]
+    E --> F[Validate customer and stock]
+    F --> G{Valid information?}
+    G -->|No| H[Ask clarification]
+    H --> D
+    G -->|Yes| I[Spoken read-back]
+    I --> J{Confirmed?}
+    J -->|Correction| E
+    J -->|Yes| K{Owner approval required?}
+    K -->|Yes| L[Owner approval]
+    L -->|Approved| M[Atomic Firestore transaction]
+    L -->|Rejected| N[Notify shopkeeper]
+    K -->|No| M
+    M --> O[Update dashboard and audit log]
+    O --> P[Voice receipt]
+    P --> Q[Optional voice undo]
