@@ -1,15 +1,22 @@
 import asyncio
 import json
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
 from google import genai
+from google.cloud import firestore
 from google.genai import types
 
 from app.agent.prompts import SYSTEM_INSTRUCTION
+from app.agent.session_registry import session_registry
+from app.agent.tools import TOOL_DECLARATIONS, ToolExecutor, record_turn_metric
 from app.core.config import Settings
+from app.core.firestore import get_firestore_client
 from app.core.logging import get_logger
+from app.schemas.common import DEFAULT_STORE_ID
+from app.services.notifications import WhatsAppWebhookNotifier
 
 logger = get_logger(__name__)
 
@@ -17,12 +24,13 @@ INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 
 
 def build_live_config(settings: Settings) -> types.LiveConnectConfig:
-    """Build Gemini Live configuration preserving existing project voice and model defaults."""
+    """Build Gemini Live configuration with controlled 10-tool function calling."""
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         system_instruction=SYSTEM_INSTRUCTION,
+        tools=[types.Tool(function_declarations=TOOL_DECLARATIONS)],
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(
@@ -50,18 +58,30 @@ class VoiceSessionBridge:
         websocket: WebSocket,
         session_id: str,
         settings: Settings,
+        store_id: str = DEFAULT_STORE_ID,
         client_factory: Callable[[Settings], Any] | None = None,
+        db_factory: Callable[[], firestore.Client] | None = None,
     ) -> None:
         self.websocket = websocket
         self.session_id = session_id
         self.settings = settings
+        self.store_id = store_id
         self.client_factory = client_factory or create_genai_client
+        self.db_factory = db_factory or get_firestore_client
         self._stop_event = asyncio.Event()
         self._ws_send_lock = asyncio.Lock()
+
+        self._live_session: Any | None = None
+        self._db: firestore.Client | None = None
+        self._tool_executor: ToolExecutor | None = None
+        self._canceled_tool_ids: set[str] = set()
 
         self._turn_index = 1
         self._turn_anchor_ts: float | None = None
         self._first_audio_sent = False
+        self._last_first_audio_ms: float | None = None
+        self._last_tool_latency_ms: float | None = None
+        self._turn_interrupted = False
 
     async def send_json(self, payload: dict[str, Any]) -> None:
         """Send a JSON control/transcript frame safely across concurrent tasks."""
@@ -77,6 +97,17 @@ class VoiceSessionBridge:
         async with self._ws_send_lock:
             await self.websocket.send_bytes(pcm_bytes)
 
+    async def push_external_notification(self, payload: dict[str, Any]) -> None:
+        """Push an out-of-band approval resolution to the client UI and active Gemini Live turn."""
+        await self.send_json(payload)
+        if self._live_session is not None and payload.get("spoken_notice"):
+            try:
+                await self._live_session.send_realtime_input(
+                    text=f"[SYSTEM NOTICE FOR SHOPKEEPER] {payload['spoken_notice']}"
+                )
+            except Exception:
+                logger.debug("Unable to push spoken approval notice to closed Gemini session")
+
     def _mark_turn_anchor(self) -> None:
         if self._turn_anchor_ts is None:
             self._turn_anchor_ts = time.perf_counter()
@@ -86,6 +117,38 @@ class VoiceSessionBridge:
             self._turn_index += 1
         self._turn_anchor_ts = None
         self._first_audio_sent = False
+        self._last_first_audio_ms = None
+        self._last_tool_latency_ms = None
+        self._turn_interrupted = False
+
+    def _ensure_session_doc(self) -> None:
+        if self._db is None:
+            return
+        try:
+            self._db.collection("sessions").document(self.session_id).set(
+                {
+                    "session_id": self.session_id,
+                    "store_id": self.store_id,
+                    "operator_user_id": "user_staff_1",
+                    "status": "ACTIVE",
+                    "active_pending_id": None,
+                    "last_committed_tx_id": None,
+                    "started_at": datetime.now(timezone.utc),
+                    "ended_at": None,
+                }
+            )
+        except Exception:
+            logger.warning("Failed to persist session start in Firestore")
+
+    def _close_session_doc(self) -> None:
+        if self._db is None:
+            return
+        try:
+            self._db.collection("sessions").document(self.session_id).update(
+                {"status": "CLOSED", "ended_at": datetime.now(timezone.utc)}
+            )
+        except Exception:
+            pass
 
     async def run(self) -> None:
         """Connect to Gemini Live and run bidirectional uplink/downlink pumps."""
@@ -98,14 +161,27 @@ class VoiceSessionBridge:
             }
         )
 
+        try:
+            self._db = self.db_factory()
+            self._tool_executor = ToolExecutor(
+                db=self._db,
+                store_id=self.store_id,
+                session_id=self.session_id,
+            )
+            self._ensure_session_doc()
+        except Exception as exc:
+            logger.warning("Firestore unavailable at session start: %s", exc)
+
         client = self.client_factory(self.settings)
         config = build_live_config(self.settings)
+        session_registry.register(self.session_id, self)
 
         try:
             async with client.aio.live.connect(
                 model=self.settings.gemini_live_model,
                 config=config,
             ) as live_session:
+                self._live_session = live_session
                 await self.send_json(
                     {
                         "type": "session_status",
@@ -140,6 +216,8 @@ class VoiceSessionBridge:
                 await asyncio.gather(*pending, return_exceptions=True)
 
                 for task in done:
+                    if task.cancelled():
+                        continue
                     exc = task.exception()
                     if exc and not isinstance(exc, (WebSocketDisconnect, asyncio.CancelledError)):
                         raise exc
@@ -174,6 +252,9 @@ class VoiceSessionBridge:
                 pass
         finally:
             self._stop_event.set()
+            self._live_session = None
+            session_registry.unregister(self.session_id)
+            self._close_session_doc()
             logger.info(
                 "Voice session closed",
                 extra={"extra_fields": {"session_id": self.session_id}},
@@ -230,19 +311,38 @@ class VoiceSessionBridge:
             self._stop_event.set()
 
     async def _downlink_loop(self, live_session: Any) -> None:
-        """Continuously receive Gemini Live turns and forward audio/transcripts/events."""
+        """Continuously receive Gemini Live turns and forward audio/transcripts/tool events."""
         while not self._stop_event.is_set():
             received_any = False
             async for server_msg in live_session.receive():
                 received_any = True
                 if self._stop_event.is_set():
                     break
-                await self._handle_server_message(server_msg)
+                await self._handle_server_message(live_session, server_msg)
 
             if not received_any:
                 break
 
-    async def _handle_server_message(self, server_msg: Any) -> None:
+    async def _handle_server_message(self, live_session: Any, server_msg: Any) -> None:
+        cancellation = getattr(server_msg, "tool_call_cancellation", None)
+        if cancellation and getattr(cancellation, "ids", None):
+            for cid in cancellation.ids:
+                self._canceled_tool_ids.add(cid)
+                if self._tool_executor:
+                    self._tool_executor.record_cancellation(cid)
+                await self.send_json(
+                    {
+                        "type": "tool_event",
+                        "tool": "unknown",
+                        "status": "canceled",
+                        "payload": {"tool_call_id": cid},
+                    }
+                )
+
+        tool_call = getattr(server_msg, "tool_call", None)
+        if tool_call and getattr(tool_call, "function_calls", None):
+            await self._handle_tool_calls(live_session, tool_call.function_calls)
+
         content = getattr(server_msg, "server_content", None)
 
         if content:
@@ -261,6 +361,7 @@ class VoiceSessionBridge:
             if getattr(content, "interrupted", False):
                 self._first_audio_sent = False
                 self._turn_anchor_ts = None
+                self._turn_interrupted = True
                 await self.send_json(
                     {
                         "type": "interrupted",
@@ -273,6 +374,7 @@ class VoiceSessionBridge:
             if not self._first_audio_sent and self._turn_anchor_ts is not None:
                 latency_ms = round((time.perf_counter() - self._turn_anchor_ts) * 1000.0, 1)
                 self._first_audio_sent = True
+                self._last_first_audio_ms = latency_ms
                 await self.send_json(
                     {
                         "type": "latency",
@@ -296,6 +398,20 @@ class VoiceSessionBridge:
                 )
 
             if getattr(content, "turn_complete", False):
+                if self._db is not None and self._last_first_audio_ms is not None:
+                    try:
+                        await asyncio.to_thread(
+                            record_turn_metric,
+                            self._db,
+                            store_id=self.store_id,
+                            session_id=self.session_id,
+                            turn_index=self._turn_index,
+                            first_audio_latency_ms=self._last_first_audio_ms,
+                            tool_latency_ms=self._last_tool_latency_ms,
+                            interrupted=self._turn_interrupted,
+                        )
+                    except Exception:
+                        pass
                 await self.send_json(
                     {
                         "type": "turn_complete",
@@ -303,3 +419,79 @@ class VoiceSessionBridge:
                     }
                 )
                 self._reset_turn_state(advance_turn=True)
+
+    async def _handle_tool_calls(self, live_session: Any, function_calls: list[Any]) -> None:
+        if self._tool_executor is None:
+            return
+
+        function_responses: list[types.FunctionResponse] = []
+        for fc in function_calls:
+            call_id = getattr(fc, "id", None)
+            name = getattr(fc, "name", "")
+            args = dict(getattr(fc, "args", None) or {})
+
+            if call_id and call_id in self._canceled_tool_ids:
+                self._canceled_tool_ids.discard(call_id)
+                continue
+
+            await self.send_json(
+                {
+                    "type": "tool_event",
+                    "tool": name,
+                    "status": "started",
+                    "payload": args,
+                }
+            )
+
+            result, latency_ms = await asyncio.to_thread(
+                self._tool_executor.execute, name, args
+            )
+            self._last_tool_latency_ms = latency_ms
+
+            if call_id and call_id in self._canceled_tool_ids:
+                self._canceled_tool_ids.discard(call_id)
+                # Note: If execute_transaction/undo_transaction already committed in the thread,
+                # it is NOT silently rolled back; status remains authoritative in Firestore.
+                continue
+
+            await self.send_json(
+                {
+                    "type": "tool_event",
+                    "tool": name,
+                    "status": "completed" if result.get("ok") else "error",
+                    "payload": result,
+                }
+            )
+
+            if name == "prepare_transaction" and result.get("ok") and result.get("pending_tx"):
+                await self.send_json(
+                    {
+                        "type": "pending_tx",
+                        "pending_tx": result["pending_tx"],
+                    }
+                )
+            elif name == "confirm_transaction" and result.get("ok"):
+                await self.send_json(
+                    {
+                        "type": "pending_tx_status",
+                        "pending_id": result.get("pending_id"),
+                        "version": result.get("version"),
+                        "status": result.get("status"),
+                    }
+                )
+            elif name in {"execute_transaction", "undo_transaction", "request_approval"} and result.get("ok"):
+                if name == "request_approval" and self.settings.whatsapp_webhook_url and result.get("approval"):
+                    notifier = WhatsAppWebhookNotifier(self.settings.whatsapp_webhook_url)
+                    asyncio.create_task(notifier.send_approval_request(result["approval"]))
+                await self.send_json({"type": "state_sync", "scope": "all"})
+
+            function_responses.append(
+                types.FunctionResponse(
+                    id=call_id,
+                    name=name,
+                    response=result,
+                )
+            )
+
+        if function_responses:
+            await live_session.send_tool_response(function_responses=function_responses)

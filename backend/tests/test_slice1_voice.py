@@ -40,12 +40,25 @@ class FakeLiveSession:
 
     async def receive(self):
         if not self._turns:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(5.0)
             return
         turn_messages = self._turns.pop(0)
         for msg in turn_messages:
             await asyncio.sleep(0.005)
             yield msg
+
+
+class FakeDoc:
+    def set(self, *args, **kwargs):
+        pass
+
+    def update(self, *args, **kwargs):
+        pass
+
+
+class FakeDb:
+    def collection(self, name: str):
+        return SimpleNamespace(document=lambda doc_id: FakeDoc())
 
 
 class FakeClient:
@@ -121,9 +134,9 @@ def test_ws_bidirectional_multi_turn_and_interruption() -> None:
     ]
     fake_session = FakeLiveSession(fake_turns)
 
-    with patch(
-        "app.agent.live_session.create_genai_client",
-        return_value=FakeClient(fake_session),
+    with (
+        patch("app.agent.live_session.create_genai_client", return_value=FakeClient(fake_session)),
+        patch("app.agent.live_session.get_firestore_client", return_value=FakeDb()),
     ):
         client = TestClient(app)
         with client.websocket_connect("/ws/voice/test-session-1") as ws:
@@ -170,9 +183,9 @@ def test_ws_upstream_error_emits_error_and_status() -> None:
     failing_client = SimpleNamespace(
         aio=SimpleNamespace(live=SimpleNamespace(connect=lambda **kwargs: FailingLiveSession()))
     )
-    with patch(
-        "app.agent.live_session.create_genai_client",
-        return_value=failing_client,
+    with (
+        patch("app.agent.live_session.create_genai_client", return_value=failing_client),
+        patch("app.agent.live_session.get_firestore_client", return_value=FakeDb()),
     ):
         client = TestClient(app)
         with client.websocket_connect("/ws/voice/test-session-err") as ws:

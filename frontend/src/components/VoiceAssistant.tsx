@@ -17,9 +17,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AudioCaptureManager, AudioPlaybackManager } from "@/lib/audio";
+import { formatPaise } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { VoiceWebSocketClient } from "@/lib/ws";
-import type { ConnectionState, ServerEvent, TranscriptEntry } from "@/types/voice";
+import type {
+  ConnectionState,
+  PendingTransactionDraft,
+  ServerEvent,
+  ToolActivityItem,
+  TranscriptEntry,
+} from "@/types/voice";
 
 const SAMPLE_PROMPTS = [
   "Namaste, aaj ka hisaab shuru karein?",
@@ -42,7 +49,11 @@ function createId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-export function VoiceAssistant() {
+export interface VoiceAssistantProps {
+  onStateChange?: () => void;
+}
+
+export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("disconnected");
   const [sessionId, setSessionId] = useState<string>("");
@@ -57,6 +68,9 @@ export function VoiceAssistant() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [textDraft, setTextDraft] = useState<string>("");
   const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
+  const [pendingTx, setPendingTx] = useState<PendingTransactionDraft | null>(null);
+  const [toolActivity, setToolActivity] = useState<ToolActivityItem[]>([]);
+  const [approvalNotice, setApprovalNotice] = useState<string | null>(null);
 
   const wsRef = useRef<VoiceWebSocketClient | null>(null);
   const captureRef = useRef<AudioCaptureManager | null>(null);
@@ -177,6 +191,45 @@ export function VoiceAssistant() {
         case "turn_complete":
           finalizeLatestAssistant(false);
           setTurnCount((c) => c + 1);
+          onStateChange?.();
+          break;
+
+        case "tool_event":
+          setToolActivity((prev) => [
+            {
+              id: createId(),
+              tool: event.tool,
+              status: event.status,
+              timestamp: formatTime(),
+            },
+            ...prev.slice(0, 7),
+          ]);
+          break;
+
+        case "pending_tx":
+          setPendingTx(event.pending_tx);
+          break;
+
+        case "pending_tx_status":
+          setPendingTx((prev) =>
+            prev && prev.pending_id === event.pending_id
+              ? { ...prev, status: event.status, version: event.version }
+              : prev
+          );
+          break;
+
+        case "state_sync":
+          setPendingTx(null);
+          onStateChange?.();
+          break;
+
+        case "approval_resolved":
+          setApprovalNotice(
+            event.spoken_notice ||
+              `Approval request ${event.status.toLowerCase()}.`
+          );
+          setPendingTx(null);
+          onStateChange?.();
           break;
 
         case "error":
@@ -184,7 +237,7 @@ export function VoiceAssistant() {
           break;
       }
     },
-    [appendOrUpdateTranscript, finalizeLatestAssistant]
+    [appendOrUpdateTranscript, finalizeLatestAssistant, onStateChange]
   );
 
   const startSession = useCallback(async () => {
@@ -294,7 +347,7 @@ export function VoiceAssistant() {
     connectionState === "reconnecting";
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="bg-background text-foreground">
       {/* Top Bar */}
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
@@ -307,7 +360,7 @@ export function VoiceAssistant() {
                 Khata Voice
               </h1>
               <p className="text-xs text-muted-foreground">
-                Real-Time Kirana Voice Assistant · Slice 1 Core
+                Real-Time Kirana Voice Assistant &amp; Store Ledger
               </p>
             </div>
           </div>
@@ -343,7 +396,7 @@ export function VoiceAssistant() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+      <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
         {/* Voice & Transcript Column */}
         <section className="space-y-4 lg:col-span-8">
           {errorBanner && (
@@ -468,6 +521,62 @@ export function VoiceAssistant() {
               </div>
             </CardContent>
           </Card>
+
+          {approvalNotice && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+              <span>{approvalNotice}</span>
+              <button
+                type="button"
+                onClick={() => setApprovalNotice(null)}
+                className="text-xs font-medium underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {pendingTx && (
+            <Card className="border-amber-300 bg-amber-50/50">
+              <CardHeader className="flex-row items-center justify-between space-y-0 border-amber-200 py-3">
+                <CardTitle className="text-amber-950">
+                  Pending Transaction · v{pendingTx.version}
+                </CardTitle>
+                <Badge
+                  variant={
+                    pendingTx.status === "CONFIRMED"
+                      ? "success"
+                      : pendingTx.status === "REQUIRES_APPROVAL" ||
+                        pendingTx.requires_approval
+                      ? "danger"
+                      : "warning"
+                  }
+                >
+                  {pendingTx.status}
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-1.5 py-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">
+                    {pendingTx.customer_name || "Inventory Adjustment"}
+                  </span>
+                  {pendingTx.credit_delta_paise !== 0 && (
+                    <span className="font-semibold">
+                      {pendingTx.credit_delta_paise > 0 ? "+ Udhaar " : "Payment "}
+                      {formatPaise(Math.abs(pendingTx.credit_delta_paise))}
+                    </span>
+                  )}
+                </div>
+                {pendingTx.items.length > 0 && (
+                  <p className="text-xs text-slate-700">
+                    Items:{" "}
+                    {pendingTx.items
+                      .map((it) => `${it.product_name} (${it.qty_delta})`)
+                      .join(", ")}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
 
           {/* Live Transcript Feed */}
           <Card>
@@ -626,29 +735,58 @@ export function VoiceAssistant() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Implementation Slice Status</CardTitle>
+              <CardTitle>Agent Tool Calls</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {toolActivity.length === 0 ? (
+                <p className="text-muted-foreground">
+                  No tool calls executed in this session yet.
+                </p>
+              ) : (
+                toolActivity.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between rounded-md border border-border px-2.5 py-1.5"
+                  >
+                    <span className="font-mono text-[11px]">{item.tool}</span>
+                    <Badge
+                      variant={
+                        item.status === "completed"
+                          ? "success"
+                          : item.status === "error" || item.status === "canceled"
+                          ? "danger"
+                          : "neutral"
+                      }
+                    >
+                      {item.status}
+                    </Badge>
+                  </div>
+                ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Supported Voice Commands</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5 text-xs text-muted-foreground">
-              <div className="flex items-center justify-between text-foreground">
-                <span>Slice 1: Bidirectional Gemini Live Voice</span>
-                <Badge variant="success">Active</Badge>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Slice 2: Firestore Seed & Ledger APIs</span>
-                <Badge variant="neutral">Next</Badge>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Slice 3: 10-Tool Atomic Transactions</span>
-                <Badge variant="neutral">Planned</Badge>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Slice 4: HITL Approvals & Dashboard</span>
-                <Badge variant="neutral">Planned</Badge>
-              </div>
+              <p>
+                <span className="font-medium text-foreground">Credit + Stock:</span>{" "}
+                &ldquo;Ramesh ka 500 udhaar likh do, aur 5 Maggi kam kar do.&rdquo;
+              </p>
+              <p>
+                <span className="font-medium text-foreground">Mid-sentence fix:</span>{" "}
+                &ldquo;500... nahi, 800 kar do.&rdquo;
+              </p>
+              <p>
+                <span className="font-medium text-foreground">Barge-in:</span>{" "}
+                Interrupt anytime while Khata Voice is speaking.
+              </p>
             </CardContent>
           </Card>
         </aside>
-      </main>
+      </div>
     </div>
   );
 }

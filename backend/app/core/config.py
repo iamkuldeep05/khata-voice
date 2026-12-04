@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     app_name: str = "Khata Voice"
     app_env: str = "development"
     debug: bool = True
+    enable_dev_seed: bool = True
+    default_store_id: str = "store_sharma_kirana"
 
     google_cloud_project: str = "khata-voice-516709"
     google_cloud_location: str = "asia-south1"
@@ -32,6 +34,7 @@ class Settings(BaseSettings):
     backend_host: str = "127.0.0.1"
     backend_port: int = 8000
     frontend_url: str = "http://localhost:3000"
+    whatsapp_webhook_url: str | None = None
 
     @property
     def cors_origins(self) -> list[str]:

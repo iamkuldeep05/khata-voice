@@ -1,0 +1,66 @@
+from enum import Enum
+
+DEFAULT_STORE_ID = "store_sharma_kirana"
+
+
+class UserRole(str, Enum):
+    OWNER = "OWNER"
+    OPERATOR = "OPERATOR"
+
+
+class TransactionType(str, Enum):
+    SALE_CREDIT = "SALE_CREDIT"
+    PAYMENT = "PAYMENT"
+    STOCK_ADJUSTMENT = "STOCK_ADJUSTMENT"
+    REVERSAL = "REVERSAL"
+
+
+class TransactionStatus(str, Enum):
+    COMMITTED = "COMMITTED"
+    REVERSED = "REVERSED"
+
+
+class PendingTransactionStatus(str, Enum):
+    AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION"
+    CONFIRMED = "CONFIRMED"
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    EXECUTED = "EXECUTED"
+    SUPERSEDED = "SUPERSEDED"
+    EXPIRED = "EXPIRED"
+
+
+class ApprovalStatus(str, Enum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    FAILED_REVALIDATION = "FAILED_REVALIDATION"
+
+
+class AlertStatus(str, Enum):
+    OPEN = "OPEN"
+    ACKNOWLEDGED = "ACKNOWLEDGED"
+    RESOLVED = "RESOLVED"
+
+
+class ActionEventType(str, Enum):
+    SEED = "SEED"
+    TOOL_CALL = "TOOL_CALL"
+    TOOL_CANCELED = "TOOL_CANCELED"
+    TX_PREPARED = "TX_PREPARED"
+    TX_CONFIRMED = "TX_CONFIRMED"
+    APPROVAL_REQUESTED = "APPROVAL_REQUESTED"
+    APPROVAL_DECIDED = "APPROVAL_DECIDED"
+    TX_COMMITTED = "TX_COMMITTED"
+    TX_REVERSED = "TX_REVERSED"
+    ALERT_CREATED = "ALERT_CREATED"
+    ALERT_ACKNOWLEDGED = "ALERT_ACKNOWLEDGED"
+    ERROR = "ERROR"
+
+
+class ActorType(str, Enum):
+    AGENT = "AGENT"
+    SHOPKEEPER = "SHOPKEEPER"
+    OWNER = "OWNER"
+    SYSTEM = "SYSTEM"
