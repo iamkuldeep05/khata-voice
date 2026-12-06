@@ -1,6 +1,7 @@
 /**
  * Manages 16 kHz mono PCM microphone capture via AudioWorklet
- * and 24 kHz mono PCM playback with instant barge-in queue cancellation.
+ * and sample-accurate 24 kHz mono PCM playback via AudioWorklet ring buffer
+ * with instant barge-in queue cancellation.
  */
 
 export class AudioCaptureManager {
@@ -89,76 +90,69 @@ export class AudioCaptureManager {
 
 export class AudioPlaybackManager {
   private context: AudioContext | null = null;
-  private nextStartTime = 0;
-  private activeSources = new Set<AudioBufferSourceNode>();
+  private workletNode: AudioWorkletNode | null = null;
+  private initPromise: Promise<void> | null = null;
   private readonly sampleRate = 24000;
 
-  private ensureContext(): AudioContext {
-    if (!this.context) {
-      this.context = new AudioContext({ sampleRate: this.sampleRate });
-    }
-    if (this.context.state === "suspended") {
-      void this.context.resume();
-    }
-    return this.context;
+  async init(): Promise<void> {
+    if (this.workletNode) return;
+    if (this.initPromise) return this.initPromise;
+
+    this.initPromise = (async () => {
+      const ctx = new AudioContext({ sampleRate: this.sampleRate });
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
+      await ctx.audioWorklet.addModule("/worklets/pcm-playback-processor.js");
+      const node = new AudioWorkletNode(ctx, "pcm-playback-processor");
+      node.connect(ctx.destination);
+      this.context = ctx;
+      this.workletNode = node;
+    })();
+
+    return this.initPromise;
   }
 
   enqueuePcm24k(pcmBytes: ArrayBuffer): void {
     if (pcmBytes.byteLength < 2) {
       return;
     }
-
-    const ctx = this.ensureContext();
-    const view = new DataView(pcmBytes);
-    const sampleCount = Math.floor(pcmBytes.byteLength / 2);
-    const audioBuffer = ctx.createBuffer(1, sampleCount, this.sampleRate);
-    const channel = audioBuffer.getChannelData(0);
-
-    for (let i = 0; i < sampleCount; i++) {
-      const sample = view.getInt16(i * 2, true);
-      channel[i] = sample < 0 ? sample / 0x8000 : sample / 0x7fff;
+    if (!this.workletNode) {
+      void this.init().then(() => {
+        this._postPcm(pcmBytes);
+      });
+      return;
     }
-
-    const source = ctx.createBufferSource();
-    source.buffer = audioBuffer;
-    source.connect(ctx.destination);
-
-    const now = ctx.currentTime;
-    if (this.nextStartTime < now + 0.01) {
-      this.nextStartTime = now + 0.02;
+    if (this.context && this.context.state === "suspended") {
+      void this.context.resume();
     }
+    this._postPcm(pcmBytes);
+  }
 
-    source.onended = () => {
-      this.activeSources.delete(source);
-    };
-
-    this.activeSources.add(source);
-    source.start(this.nextStartTime);
-    this.nextStartTime += audioBuffer.duration;
+  private _postPcm(pcmBytes: ArrayBuffer): void {
+    if (!this.workletNode) return;
+    const evenLength = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
+    if (evenLength < 2) return;
+    const copy = pcmBytes.slice(0, evenLength);
+    this.workletNode.port.postMessage({ type: "pcm", buffer: copy }, [copy]);
   }
 
   interrupt(): void {
-    for (const source of this.activeSources) {
-      try {
-        source.stop();
-        source.disconnect();
-      } catch {
-        // Ignore sources that already completed
-      }
-    }
-    this.activeSources.clear();
-    if (this.context) {
-      this.nextStartTime = this.context.currentTime;
-    } else {
-      this.nextStartTime = 0;
+    if (this.workletNode) {
+      this.workletNode.port.postMessage({ type: "clear" });
     }
   }
 
   async close(): Promise<void> {
     this.interrupt();
+    if (this.workletNode) {
+      this.workletNode.disconnect();
+      this.workletNode = null;
+    }
     if (this.context) {
       await this.context.close();
       this.context = null;
     }
+    this.initPromise = null;
   }
 }

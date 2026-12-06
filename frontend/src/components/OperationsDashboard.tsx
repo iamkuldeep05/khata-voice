@@ -43,6 +43,7 @@ type DashboardTab =
 
 interface OperationsDashboardProps {
   refreshTrigger?: number;
+  userRole?: "OWNER" | "OPERATOR";
 }
 
 function formatShortDate(iso: string | null): string {
@@ -59,6 +60,7 @@ function formatShortDate(iso: string | null): string {
 
 export function OperationsDashboard({
   refreshTrigger = 0,
+  userRole = "OPERATOR",
 }: OperationsDashboardProps) {
   const [activeTab, setActiveTab] = useState<DashboardTab>("customers");
   const [loading, setLoading] = useState<boolean>(true);
@@ -216,7 +218,7 @@ export function OperationsDashboard({
         </div>
 
         <div className="flex items-center gap-2">
-          {overview && !overview.seeded && (
+          {overview && !overview.seeded && userRole === "OWNER" && (
             <Button
               size="sm"
               onClick={() => void handleSeed()}
@@ -710,25 +712,29 @@ export function OperationsDashboard({
                   </div>
 
                   {appr.status === "PENDING" && (
-                    <div className="flex shrink-0 items-center gap-2">
-                      <Button
-                        size="sm"
-                        disabled={busyActionId === appr.approval_id}
-                        onClick={() => void handleApprove(appr.approval_id)}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        Approve &amp; Execute
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={busyActionId === appr.approval_id}
-                        onClick={() => void handleReject(appr.approval_id)}
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        Reject
-                      </Button>
-                    </div>
+                    userRole === "OWNER" ? (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Button
+                          size="sm"
+                          disabled={busyActionId === appr.approval_id}
+                          onClick={() => void handleApprove(appr.approval_id)}
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          Approve &amp; Execute
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={busyActionId === appr.approval_id}
+                          onClick={() => void handleReject(appr.approval_id)}
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Reject
+                        </Button>
+                      </div>
+                    ) : (
+                      <Badge variant="neutral">Owner sign-in required</Badge>
+                    )
                   )}
                 </div>
               ))

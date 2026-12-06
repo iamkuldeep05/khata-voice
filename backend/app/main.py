@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.auth_routes import router as auth_router
 from app.api.rest_routes import router as rest_router
 from app.api.ws_voice import router as voice_ws_router
 from app.core.config import get_settings
@@ -35,6 +36,7 @@ def create_app() -> FastAPI:
             "voice": settings.gemini_voice,
         }
 
+    app.include_router(auth_router)
     app.include_router(rest_router)
     app.include_router(voice_ws_router)
     return app

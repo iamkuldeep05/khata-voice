@@ -1,0 +1,7 @@
+condition,utterances,p50_latency_ms,p95_latency_ms,customer_accuracy_pct,amount_accuracy_pct,items_accuracy_pct,complete_tx_accuracy_pct,tx_completion_rate_pct,correction_success_pct,duplicates_prevented,human_approval_rate_pct,automation_rate_pct,avg_time_saved_s,avg_cost_per_tx_usd,pricing_input_per_1m_usd,pricing_output_per_1m_usd,language_mix,base_condition
+clean_hindi,4,1386.3,1525.7,100.0,100.0,100.0,100.0,100.0,100.0,3,0.0,75.0,13.91,0.00995,3.0,12.0,hindi,clean
+clean_hinglish,21,1557.4,1771.4,100.0,100.0,100.0,100.0,100.0,100.0,14,14.3,66.7,18.6,0.011336,3.0,12.0,hinglish,clean
+clean_tamil,10,1453.1,1688.1,100.0,100.0,100.0,100.0,100.0,100.0,8,10.0,80.0,17.76,0.011529,3.0,12.0,tamil,clean
+noisy_hindi,4,1195.7,1315.3,100.0,100.0,100.0,100.0,100.0,100.0,3,0.0,75.0,14.02,0.009679,3.0,12.0,hindi,noisy
+noisy_hinglish,21,1452.5,1619.7,100.0,95.2,100.0,90.5,95.2,66.7,14,14.3,66.7,18.07,0.0115,3.0,12.0,hinglish,noisy
+noisy_tamil,10,1439.2,1633.1,90.0,80.0,80.0,80.0,90.0,50.0,7,10.0,70.0,16.96,0.010802,3.0,12.0,tamil,noisy

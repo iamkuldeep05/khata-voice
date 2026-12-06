@@ -3,7 +3,9 @@
 Base HTTP URL (local): `http://127.0.0.1:8000`
 Base WebSocket URL (local): `ws://127.0.0.1:8000`
 
-## 1. WebSocket Contract: `WS /ws/voice/{session_id}`
+## 1. WebSocket Contract: `WS /ws/voice/{session_id}?token=<jwt>`
+
+Requires a valid Bearer JWT issued by `POST /api/v1/auth/login` (passed via `token` query param or `Authorization: Bearer <token>` header). Unauthenticated connections are closed with code `4401`.
 
 ### 1.1 Audio Binary Frames
 - **Client → Server**: Raw binary frame containing mono, signed 16-bit little-endian PCM at `16,000 Hz` (`audio/pcm;rate=16000`).
@@ -34,8 +36,12 @@ Base WebSocket URL (local): `ws://127.0.0.1:8000`
 
 ## 2. REST Endpoints (`/api/v1`)
 
-### Health & System
+### Health & Authentication
 - `GET /health` → `{"status": "ok", "service": "khata-voice", "model": "gemini-3.8-live"}`
+- `POST /api/v1/auth/login` → Body `{"username": "owner", "password": "..."}` → returns `{"access_token": "...", "user": {...}}`
+- `GET /api/v1/auth/me` → Returns current authenticated user & role (`OWNER` or `OPERATOR`)
+
+All `/api/v1/*` operational endpoints require `Authorization: Bearer <token>`. Approval decisions (`/approvals/*/approve`, `/approvals/*/reject`) and `/dev/seed` require the `OWNER` role.
 
 ### Dashboard Overview
 - `GET /api/v1/dashboard/overview?store_id=store_sharma_kirana`
@@ -82,3 +88,4 @@ Base WebSocket URL (local): `ws://127.0.0.1:8000`
 8. `execute_transaction(pending_id: str, version: int, idempotency_key: str)`
 9. `get_transaction_status(transaction_id: str | None = None, pending_id: str | None = None)`
 10. `undo_transaction(transaction_id: str, reason: str)`
+11. `send_whatsapp_hisaab(customer_id: str, phone_override: str | None = None)`

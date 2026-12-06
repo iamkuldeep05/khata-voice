@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
   AlertCircle,
+  LogOut,
   Mic,
   MicOff,
   PhoneOff,
@@ -18,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AudioCaptureManager, AudioPlaybackManager } from "@/lib/audio";
 import { formatPaise } from "@/lib/api";
+import type { AuthUser } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { VoiceWebSocketClient } from "@/lib/ws";
 import type {
@@ -31,7 +33,7 @@ import type {
 const SAMPLE_PROMPTS = [
   "Namaste, aaj ka hisaab shuru karein?",
   "Ramesh ka 500 udhaar likh do... nahi, 800 kar do aur 10 Maggi stock se kam kar do.",
-  "Suresh ka balance kitna hai?",
+  "Suresh Patel kanakkula 300 roobai kadan ezhuthu, apram 3 Tata uppu stock-la irunthu kammi pannu.",
 ];
 
 function formatTime(): string {
@@ -50,10 +52,16 @@ function createId(): string {
 }
 
 export interface VoiceAssistantProps {
+  user?: AuthUser | null;
+  onLogout?: () => void;
   onStateChange?: () => void;
 }
 
-export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
+export function VoiceAssistant({
+  user,
+  onLogout,
+  onStateChange,
+}: VoiceAssistantProps = {}) {
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("disconnected");
   const [sessionId, setSessionId] = useState<string>("");
@@ -77,10 +85,15 @@ export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
   const playbackRef = useRef<AudioPlaybackManager | null>(null);
   const intendedActiveRef = useRef<boolean>(false);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const transcriptEndRef = useRef<HTMLDivElement | null>(null);
+  const transcriptContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = transcriptContainerRef.current;
+    if (!container || transcripts.length === 0) {
+      return;
+    }
+    // Pin scroll strictly inside the chat container; scrollIntoView() would scroll the outer page too.
+    container.scrollTop = container.scrollHeight;
   }, [transcripts]);
 
   const appendOrUpdateTranscript = useCallback(
@@ -232,6 +245,11 @@ export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
           onStateChange?.();
           break;
 
+        case "whatsapp_notice":
+          setApprovalNotice(event.message);
+          onStateChange?.();
+          break;
+
         case "error":
           setErrorBanner(event.message);
           break;
@@ -251,6 +269,11 @@ export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
 
     const playback = new AudioPlaybackManager();
     playbackRef.current = playback;
+    try {
+      await playback.init();
+    } catch {
+      // Playback will retry lazily on first audio chunk if AudioContext was blocked
+    }
 
     const capture = new AudioCaptureManager();
     captureRef.current = capture;
@@ -391,6 +414,26 @@ export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
                 ? `${Math.round(latestLatencyMs)} ms`
                 : "Latency —"}
             </Badge>
+            {user && (
+              <>
+                <Badge variant={user.role === "OWNER" ? "success" : "neutral"}>
+                  {user.name} · {user.role}
+                </Badge>
+                {onLogout && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      void stopSession();
+                      onLogout();
+                    }}
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out
+                  </Button>
+                )}
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -458,7 +501,7 @@ export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
                   <div className="flex items-center gap-2">
                     <p className="text-base font-semibold">
                       {!isSessionActive
-                        ? "Start Hindi / Hinglish Voice Session"
+                        ? "Start Hindi / Hinglish / Tamil Voice Session"
                         : muted
                         ? "Microphone Muted"
                         : "Listening — Speak Naturally"}
@@ -587,7 +630,10 @@ export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
               </span>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="h-80 space-y-3 overflow-y-auto rounded-lg border border-border bg-slate-50 p-4">
+              <div
+                ref={transcriptContainerRef}
+                className="h-80 space-y-3 overflow-y-auto rounded-lg border border-border bg-slate-50 p-4"
+              >
                 {transcripts.length === 0 ? (
                   <div className="flex h-full flex-col items-center justify-center text-center text-sm text-muted-foreground">
                     <Volume2 className="mb-2 h-6 w-6 text-slate-400" />
@@ -639,7 +685,6 @@ export function VoiceAssistant({ onStateChange }: VoiceAssistantProps = {}) {
                     </div>
                   ))
                 )}
-                <div ref={transcriptEndRef} />
               </div>
 
               {/* Text Input Fallback & Quick Prompts */}

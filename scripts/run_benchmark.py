@@ -258,6 +258,8 @@ async def run_case(
                             res, _ = executor.execute(fc.name, dict(fc.args or {}))
                             if fc.name == "search_customer" and res.get("ok"):
                                 search_statuses.append(res.get("status", ""))
+                            elif fc.name == "check_inventory" and res.get("ok") and res.get("sufficient") is False:
+                                rejected_errors.append("CHECK_INVENTORY_INSUFFICIENT")
                             elif fc.name == "prepare_transaction":
                                 if res.get("ok"):
                                     last_pending = res
@@ -282,16 +284,16 @@ async def run_case(
                         await session.send_tool_response(function_responses=responses)
 
                 # Decide whether conversation needs confirmation or undo follow-up
-                if case["expects_disambiguation"] and "AMBIGUOUS" in search_statuses:
+                if case["expects_disambiguation"] and "AMBIGUOUS" in search_statuses and first_audio_ms is not None:
                     break
-                if case["expects_rejection"] and rejected_errors:
+                if case["expects_rejection"] and rejected_errors and first_audio_ms is not None:
                     break
                 if case["expects_approval"] and approval_req is not None:
                     break
                 if case["expects_undo"] and committed_tx is not None and not sent_undo:
                     sent_undo = True
                     await session.send_realtime_input(
-                        text="Ab pichla transaction wapas le lo, undo kar do."
+                        text="Ab pichla transaction wapas le lo, undo kar do / thirumbi edu."
                     )
                     continue
                 if case["expects_undo"] and undone:
@@ -301,7 +303,7 @@ async def run_case(
                 if last_pending is not None and first_audio_ms is not None and not sent_confirm and not case["expects_rejection"]:
                     sent_confirm = True
                     await session.send_realtime_input(
-                        text="Haan bilkul theek hai, confirm aur aage badho."
+                        text="Aamam seri, confirm pannu / haan bilkul theek hai, confirm aur aage badho."
                     )
                     continue
 
@@ -436,11 +438,15 @@ async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input-usd-per-1m", type=float, default=float(os.getenv("BENCH_INPUT_USD_PER_1M", "3.00")))
     parser.add_argument("--output-usd-per-1m", type=float, default=float(os.getenv("BENCH_OUTPUT_USD_PER_1M", "12.00")))
-    parser.add_argument("--limit", type=int, default=25)
+    parser.add_argument("--limit", type=int, default=35)
+    parser.add_argument("--only-lang", type=str, default=None)
     args = parser.parse_args()
 
     pricing = {"input_per_1m": args.input_usd_per_1m, "output_per_1m": args.output_usd_per_1m}
-    cases = json.loads((ROOT / "benchmarks" / "utterances.json").read_text(encoding="utf-8"))[: args.limit]
+    all_cases = json.loads((ROOT / "benchmarks" / "utterances.json").read_text(encoding="utf-8"))
+    if args.only_lang:
+        all_cases = [c for c in all_cases if c["language_mix"] == args.only_lang]
+    cases = all_cases[: args.limit]
 
     results_dir = ROOT / "benchmarks" / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
@@ -454,6 +460,7 @@ async def main() -> None:
     voice = os.getenv("GEMINI_VOICE", "Aoede")
 
     summaries = []
+    lang_summaries = []
     for condition in ("clean", "noisy"):
         audio_dir = ROOT / "benchmarks" / "audio" / condition
         rows: list[dict[str, Any]] = []
@@ -477,11 +484,24 @@ async def main() -> None:
 
         summaries.append(summarize_condition(condition, rows, pricing))
 
+        for lang in sorted({r["language_mix"] for r in rows}):
+            lang_rows = [r for r in rows if r["language_mix"] == lang]
+            summary_row = summarize_condition(f"{condition}_{lang}", lang_rows, pricing)
+            summary_row["language_mix"] = lang
+            summary_row["base_condition"] = condition
+            lang_summaries.append(summary_row)
+
     summary_csv = results_dir / "summary.csv"
     with summary_csv.open("w", newline="", encoding="utf-8") as fh:
         writer = csv.DictWriter(fh, fieldnames=list(summaries[0].keys()))
         writer.writeheader()
         writer.writerows(summaries)
+
+    lang_csv = results_dir / "summary_by_language.csv"
+    with lang_csv.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(lang_summaries[0].keys()))
+        writer.writeheader()
+        writer.writerows(lang_summaries)
     print(f"Wrote benchmark results to {results_dir}")
 
 

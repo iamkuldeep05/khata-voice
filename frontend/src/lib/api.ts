@@ -1,3 +1,4 @@
+import { clearAuthToken, getAuthToken } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/config";
 import type {
   ActionLogDoc,
@@ -14,14 +15,20 @@ import type {
 const DEFAULT_STORE_ID = "store_sharma_kirana";
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
     cache: "no-store",
   });
+  if (response.status === 401 && typeof window !== "undefined") {
+    clearAuthToken();
+    window.dispatchEvent(new Event("khata-auth-expired"));
+  }
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
     try {

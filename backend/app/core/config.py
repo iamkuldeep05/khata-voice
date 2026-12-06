@@ -34,15 +34,30 @@ class Settings(BaseSettings):
     backend_host: str = "127.0.0.1"
     backend_port: int = 8000
     frontend_url: str = "http://localhost:3000"
-    whatsapp_webhook_url: str | None = None
+
+    auth_secret_key: str = "dev-only-change-in-production-khata-voice"
+    auth_token_ttl_seconds: int = 86400
+    auth_owner_username: str = "owner"
+    auth_owner_password: str = "owner123"
+    auth_operator_username: str = "staff"
+    auth_operator_password: str = "staff123"
+    auth_judge_username: str | None = "judge"
+    auth_judge_password: str | None = "judge123"
+    auth_jstaff_username: str | None = "jstaff"
+    auth_jstaff_password: str | None = "jstaff123"
 
     @property
     def cors_origins(self) -> list[str]:
-        origins = {self.frontend_url.rstrip("/")}
-        if "localhost" in self.frontend_url:
-            origins.add(self.frontend_url.replace("localhost", "127.0.0.1").rstrip("/"))
-        elif "127.0.0.1" in self.frontend_url:
-            origins.add(self.frontend_url.replace("127.0.0.1", "localhost").rstrip("/"))
+        origins: set[str] = set()
+        for raw in self.frontend_url.split(","):
+            url = raw.strip().rstrip("/")
+            if not url:
+                continue
+            origins.add(url)
+            if "localhost" in url:
+                origins.add(url.replace("localhost", "127.0.0.1"))
+            elif "127.0.0.1" in url:
+                origins.add(url.replace("127.0.0.1", "localhost"))
         return sorted(origins)
 
 

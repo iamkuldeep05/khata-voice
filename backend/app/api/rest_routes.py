@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from google.cloud import firestore
 
 from app.agent.session_registry import session_registry
+from app.core.auth import AuthUser, get_current_user, require_owner
 from app.core.config import Settings, get_settings
 from app.core.firestore import get_firestore_client
 from app.schemas.api import (
@@ -25,7 +26,11 @@ from app.services.dashboard_service import DashboardService
 from app.services.seed_service import seed_demo_store
 from app.services.transaction_service import DomainError, TransactionService
 
-router = APIRouter(prefix="/api/v1", tags=["dashboard"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["dashboard"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 def get_dashboard_service(
@@ -133,6 +138,7 @@ def list_metrics(
 def run_dev_seed(
     store_id: str = Query(default=DEFAULT_STORE_ID),
     force: bool = Query(default=False),
+    _owner: AuthUser = Depends(require_owner),
     settings: Settings = Depends(get_settings),
     db: firestore.Client = Depends(get_firestore_client),
 ) -> SeedResponse:
@@ -184,6 +190,7 @@ async def approve_request_endpoint(
     approval_id: str,
     body: ApprovalDecisionRequest,
     store_id: str = Query(default=DEFAULT_STORE_ID),
+    owner: AuthUser = Depends(require_owner),
     db: firestore.Client = Depends(get_firestore_client),
 ) -> dict:
     service = ApprovalService(db)
@@ -191,7 +198,7 @@ async def approve_request_endpoint(
         result = service.approve(
             store_id=store_id,
             approval_id=approval_id,
-            decided_by=body.decided_by,
+            decided_by=owner.user_id,
             note=body.note,
         )
     except DomainError as exc:
@@ -219,6 +226,7 @@ async def reject_request_endpoint(
     approval_id: str,
     body: ApprovalDecisionRequest,
     store_id: str = Query(default=DEFAULT_STORE_ID),
+    owner: AuthUser = Depends(require_owner),
     db: firestore.Client = Depends(get_firestore_client),
 ) -> dict:
     service = ApprovalService(db)
@@ -226,7 +234,7 @@ async def reject_request_endpoint(
         result = service.reject(
             store_id=store_id,
             approval_id=approval_id,
-            decided_by=body.decided_by,
+            decided_by=owner.user_id,
             note=body.note,
         )
     except DomainError as exc:

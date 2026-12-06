@@ -1,3 +1,4 @@
+import { getAuthToken } from "@/lib/auth";
 import { WS_BASE_URL } from "@/lib/config";
 import type { ServerEvent } from "@/types/voice";
 
@@ -24,7 +25,9 @@ export class VoiceWebSocketClient {
       return;
     }
 
-    const url = `${WS_BASE_URL}/ws/voice/${encodeURIComponent(this.sessionId)}`;
+    const token = getAuthToken();
+    const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : "";
+    const url = `${WS_BASE_URL}/ws/voice/${encodeURIComponent(this.sessionId)}${tokenQuery}`;
     const socket = new WebSocket(url);
     socket.binaryType = "arraybuffer";
 

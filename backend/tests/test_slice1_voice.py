@@ -4,8 +4,26 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
+from app.core.auth import AuthUser, create_access_token
+from app.core.config import get_settings
 from app.main import app
+from app.schemas.common import UserRole
+
+
+def _test_ws_token() -> str:
+    settings = get_settings()
+    return create_access_token(
+        AuthUser(
+            user_id="user_staff_1",
+            username="staff",
+            name="Vikram Kumar",
+            role=UserRole.OPERATOR,
+            store_id=settings.default_store_id,
+        ),
+        settings,
+    )
 
 
 class FakeLiveSession:
@@ -89,6 +107,25 @@ def test_health_endpoint() -> None:
     assert body["voice"] == "Aoede"
 
 
+def test_build_live_config_stabilizes_voice() -> None:
+    from app.agent.live_session import build_live_config
+
+    cfg = build_live_config(get_settings())
+    assert cfg.temperature == 0.4
+    assert cfg.enable_affective_dialog is False
+    assert cfg.speech_config.voice_config.prebuilt_voice_config.voice_name == "Aoede"
+    assert cfg.realtime_input_config.automatic_activity_detection.silence_duration_ms == 500
+
+
+def test_ws_rejects_unauthenticated_connection() -> None:
+    client = TestClient(app)
+    try:
+        with client.websocket_connect("/ws/voice/no-auth-session"):
+            raise AssertionError("Expected unauthenticated WebSocket to be rejected")
+    except WebSocketDisconnect as exc:
+        assert exc.code == 4401
+
+
 def test_ws_bidirectional_multi_turn_and_interruption() -> None:
     fake_turns = [
         [
@@ -139,7 +176,7 @@ def test_ws_bidirectional_multi_turn_and_interruption() -> None:
         patch("app.agent.live_session.get_firestore_client", return_value=FakeDb()),
     ):
         client = TestClient(app)
-        with client.websocket_connect("/ws/voice/test-session-1") as ws:
+        with client.websocket_connect(f"/ws/voice/test-session-1?token={_test_ws_token()}") as ws:
             connecting = json.loads(ws.receive_text())
             assert connecting["type"] == "session_status"
             assert connecting["status"] == "connecting"
@@ -178,6 +215,10 @@ def test_ws_bidirectional_multi_turn_and_interruption() -> None:
             assert fake_session.audio_stream_ends == 1
             assert fake_session.received_texts == ["Nahi 800 kar do"]
 
+            ws.send_text(json.dumps({"type": "stop"}))
+            import time
+            time.sleep(0.05)
+
 
 def test_ws_upstream_error_emits_error_and_status() -> None:
     failing_client = SimpleNamespace(
@@ -188,7 +229,7 @@ def test_ws_upstream_error_emits_error_and_status() -> None:
         patch("app.agent.live_session.get_firestore_client", return_value=FakeDb()),
     ):
         client = TestClient(app)
-        with client.websocket_connect("/ws/voice/test-session-err") as ws:
+        with client.websocket_connect(f"/ws/voice/test-session-err?token={_test_ws_token()}") as ws:
             msg1 = json.loads(ws.receive_text())
             assert msg1["status"] == "connecting"
 

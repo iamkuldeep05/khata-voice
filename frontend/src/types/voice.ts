@@ -73,5 +73,11 @@ export type ServerEvent =
       status: "APPROVED" | "REJECTED";
       spoken_notice?: string;
     }
+  | {
+      type: "whatsapp_notice";
+      message: string;
+      customer_name?: string;
+      sent_to?: string;
+    }
   | { type: "error"; code: string; message: string }
   | { type: "pong"; ts?: number };

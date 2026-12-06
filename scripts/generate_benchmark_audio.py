@@ -79,7 +79,7 @@ async def synthesize_utterance(
         response_modalities=["AUDIO"],
         system_instruction=(
             "You are a text-to-speech reader simulating an Indian kirana shopkeeper. "
-            "Read the user's exact Hindi/Hinglish sentence naturally once, with zero extra commentary."
+            "Read the user's exact Hindi, Hinglish, Tamil, or Tanglish sentence naturally once, with zero extra commentary."
         ),
         speech_config=types.SpeechConfig(
             voice_config=types.VoiceConfig(

@@ -1,41 +1,47 @@
 from abc import ABC, abstractmethod
 from typing import Any
 
-import httpx
-
-from app.core.logging import get_logger
-
-logger = get_logger(__name__)
-
 
 class NotificationChannel(ABC):
-    """Abstract external notification channel for HITL owner approvals."""
+    """Abstract channel for customer WhatsApp hisaab & owner notifications."""
 
     @abstractmethod
-    async def send_approval_request(self, approval: dict[str, Any]) -> bool:
-        """Send an approval notification; returns True if delivered."""
+    def send_customer_hisaab(
+        self,
+        *,
+        customer_name: str,
+        balance_paise: int,
+        credit_limit_paise: int,
+        recipient_phone: str,
+        recent_transactions: list[dict[str, Any]],
+        store_name: str = "Sharma Kirana & General Store",
+    ) -> dict[str, Any]:
+        """Format and dispatch a customer hisaab notification."""
 
 
-class WhatsAppWebhookNotifier(NotificationChannel):
-    """Optional WhatsApp integration driven via Secret Manager / env webhook URL."""
+class DemoWhatsAppChannel(NotificationChannel):
+    """Demo-mode WhatsApp notifier that records formatted hisaab dispatch without an external gateway."""
 
-    def __init__(self, webhook_url: str | None) -> None:
-        self.webhook_url = (webhook_url or "").strip() or None
-
-    async def send_approval_request(self, approval: dict[str, Any]) -> bool:
-        if not self.webhook_url:
-            return False
-        payload = {
-            "channel": "whatsapp",
-            "approval_id": approval.get("approval_id"),
-            "customer_name": approval.get("customer_name"),
-            "requested_credit_paise": approval.get("requested_credit_paise"),
-            "reason": approval.get("reason"),
+    def send_customer_hisaab(
+        self,
+        *,
+        customer_name: str,
+        balance_paise: int,
+        credit_limit_paise: int,
+        recipient_phone: str,
+        recent_transactions: list[dict[str, Any]],
+        store_name: str = "Sharma Kirana & General Store",
+    ) -> dict[str, Any]:
+        balance_rupees = round(balance_paise / 100, 2)
+        return {
+            "ok": True,
+            "channel": "WHATSAPP_DEMO",
+            "sent_to": recipient_phone,
+            "customer_name": customer_name,
+            "balance_paise": balance_paise,
+            "balance_rupees": balance_rupees,
+            "credit_limit_paise": credit_limit_paise,
+            "recent_tx_count": len(recent_transactions),
+            "store_name": store_name,
+            "display_message": f"Sent to {customer_name} ({recipient_phone}) on WhatsApp successfully",
         }
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                resp = await client.post(self.webhook_url, json=payload)
-                return 200 <= resp.status_code < 300
-        except Exception as exc:
-            logger.warning("Optional WhatsApp notification failed: %s", exc)
-            return False

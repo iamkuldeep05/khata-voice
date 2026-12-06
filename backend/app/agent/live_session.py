@@ -16,7 +16,6 @@ from app.core.config import Settings
 from app.core.firestore import get_firestore_client
 from app.core.logging import get_logger
 from app.schemas.common import DEFAULT_STORE_ID
-from app.services.notifications import WhatsAppWebhookNotifier
 
 logger = get_logger(__name__)
 
@@ -24,9 +23,11 @@ INPUT_AUDIO_MIME_TYPE = "audio/pcm;rate=16000"
 
 
 def build_live_config(settings: Settings) -> types.LiveConnectConfig:
-    """Build Gemini Live configuration with controlled 10-tool function calling."""
+    """Build Gemini Live configuration with stabilized voice and controlled 10-tool function calling."""
     return types.LiveConnectConfig(
         response_modalities=["AUDIO"],
+        temperature=0.4,
+        enable_affective_dialog=False,
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         system_instruction=SYSTEM_INSTRUCTION,
@@ -36,6 +37,12 @@ def build_live_config(settings: Settings) -> types.LiveConnectConfig:
                 prebuilt_voice_config=types.PrebuiltVoiceConfig(
                     voice_name=settings.gemini_voice
                 )
+            )
+        ),
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                silence_duration_ms=500,
+                prefix_padding_ms=150,
             )
         ),
     )
@@ -479,10 +486,17 @@ class VoiceSessionBridge:
                         "status": result.get("status"),
                     }
                 )
-            elif name in {"execute_transaction", "undo_transaction", "request_approval"} and result.get("ok"):
-                if name == "request_approval" and self.settings.whatsapp_webhook_url and result.get("approval"):
-                    notifier = WhatsAppWebhookNotifier(self.settings.whatsapp_webhook_url)
-                    asyncio.create_task(notifier.send_approval_request(result["approval"]))
+            elif name in {"execute_transaction", "undo_transaction", "request_approval", "send_whatsapp_hisaab"} and result.get("ok"):
+                if name == "send_whatsapp_hisaab":
+                    await self.send_json(
+                        {
+                            "type": "whatsapp_notice",
+                            "message": result.get("display_message")
+                            or f"Sent to {result.get('customer_name')} on WhatsApp successfully",
+                            "customer_name": result.get("customer_name"),
+                            "sent_to": result.get("sent_to"),
+                        }
+                    )
                 await self.send_json({"type": "state_sync", "scope": "all"})
 
             function_responses.append(

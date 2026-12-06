@@ -8,8 +8,10 @@ from google.genai import types
 
 from app.repositories.customer_repo import CustomerRepository
 from app.repositories.inventory_repo import InventoryRepository
+from app.repositories.transaction_repo import TransactionRepository
 from app.schemas.common import ActionEventType, ActorType
 from app.services.approval_service import ApprovalService
+from app.services.notifications import DemoWhatsAppChannel
 from app.services.transaction_service import DomainError, TransactionService, _write_action_log
 
 
@@ -149,6 +151,24 @@ TOOL_DECLARATIONS: list[types.FunctionDeclaration] = [
             "required": ["transaction_id", "reason"],
         },
     ),
+    types.FunctionDeclaration(
+        name="send_whatsapp_hisaab",
+        description=(
+            "Send a customer's current khata hisaab (outstanding balance and recent transactions) via WhatsApp "
+            "using either the customer's saved phone or a phone number spoken by the shopkeeper at runtime."
+        ),
+        parameters_json_schema={
+            "type": "object",
+            "properties": {
+                "customer_id": {"type": "string", "description": "Unique customer_id from search_customer."},
+                "phone_override": {
+                    "type": ["string", "null"],
+                    "description": "Optional runtime phone number spoken by the shopkeeper (e.g. '9876543210').",
+                },
+            },
+            "required": ["customer_id"],
+        },
+    ),
 ]
 
 
@@ -161,6 +181,7 @@ class ToolExecutor:
         self.session_id = session_id
         self.customers = CustomerRepository(db)
         self.inventory = InventoryRepository(db)
+        self.transactions = TransactionRepository(db)
         self.tx_service = TransactionService(db)
         self.approval_service = ApprovalService(db)
 
@@ -329,6 +350,30 @@ class ToolExecutor:
                 session_id=self.session_id,
                 transaction_id=str(args.get("transaction_id", "")),
                 reason=str(args.get("reason") or "Shopkeeper requested undo"),
+            )
+
+        if name == "send_whatsapp_hisaab":
+            cid = str(args.get("customer_id", ""))
+            cust = self.customers.get_customer(cid)
+            if not cust or cust.store_id != self.store_id:
+                raise DomainError("CUSTOMER_NOT_FOUND", f"Customer '{cid}' not found.")
+
+            phone_override = str(args.get("phone_override") or "").strip()
+            target_phone = phone_override or (cust.phone or "").strip() or "Registered WhatsApp"
+
+            recent_txs = [
+                tx.model_dump(mode="json")
+                for tx in self.transactions.list_transactions(
+                    self.store_id, customer_id=cid, limit=5
+                )
+            ]
+            channel = DemoWhatsAppChannel()
+            return channel.send_customer_hisaab(
+                customer_name=cust.name,
+                balance_paise=cust.balance_paise,
+                credit_limit_paise=cust.credit_limit_paise,
+                recipient_phone=target_phone,
+                recent_transactions=recent_txs,
             )
 
         raise DomainError("UNKNOWN_TOOL", f"Tool '{name}' is not in the controlled registry.")

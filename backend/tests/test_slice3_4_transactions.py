@@ -275,6 +275,16 @@ def test_hitl_approval_flow_approve_reject_and_revalidation() -> None:
 
     try:
         client = TestClient(app)
+        staff_token = client.post(
+            "/api/v1/auth/login",
+            json={"username": "staff", "password": "staff123"},
+        ).json()["access_token"]
+        owner_token = client.post(
+            "/api/v1/auth/login",
+            json={"username": "owner", "password": "owner123"},
+        ).json()["access_token"]
+        staff_headers = {"Authorization": f"Bearer {staff_token}"}
+        owner_headers = {"Authorization": f"Bearer {owner_token}"}
         executor = ToolExecutor(db, "store_sharma_kirana", "sess-hitl")
 
         # Ramesh Verma has balance 420000, limit 450000 -> +80000 breaches limit!
@@ -320,10 +330,19 @@ def test_hitl_approval_flow_approve_reject_and_revalidation() -> None:
         assert req["ok"] is True
         approval_id = req["approval"]["approval_id"]
 
+        # Operator cannot approve credit-limit breaches (403)
+        forbidden_resp = client.post(
+            f"/api/v1/approvals/{approval_id}/approve",
+            json={"note": "Self approve attempt"},
+            headers=staff_headers,
+        )
+        assert forbidden_resp.status_code == 403
+
         # Approve via REST API -> revalidates & executes atomically
         approve_resp = client.post(
             f"/api/v1/approvals/{approval_id}/approve",
             json={"decided_by": "user_owner_1", "note": "Regular customer"},
+            headers=owner_headers,
         )
         assert approve_resp.status_code == 200
         assert approve_resp.json()["approval"]["status"] == "APPROVED"
@@ -357,6 +376,7 @@ def test_hitl_approval_flow_approve_reject_and_revalidation() -> None:
         fail_resp = client.post(
             f"/api/v1/approvals/{req2['approval']['approval_id']}/approve",
             json={"decided_by": "user_owner_1"},
+            headers=owner_headers,
         )
         assert fail_resp.status_code == 409
         assert (
@@ -391,6 +411,7 @@ def test_hitl_approval_flow_approve_reject_and_revalidation() -> None:
         rej_resp = client.post(
             f"/api/v1/approvals/{req3['approval']['approval_id']}/reject",
             json={"decided_by": "user_owner_1", "note": "Clear old dues first"},
+            headers=owner_headers,
         )
         assert rej_resp.status_code == 200
         assert rej_resp.json()["approval"]["status"] == "REJECTED"
@@ -478,7 +499,11 @@ def test_ws_tool_call_and_cancellation_safety() -> None:
         patch.object(ls, "get_firestore_client", return_value=db),
     ):
         client = TestClient(app)
-        with client.websocket_connect("/ws/voice/ws-tool-test") as ws:
+        token = client.post(
+            "/api/v1/auth/login",
+            json={"username": "staff", "password": "staff123"},
+        ).json()["access_token"]
+        with client.websocket_connect(f"/ws/voice/ws-tool-test?token={token}") as ws:
             events: list[dict] = []
             while not any(e.get("type") == "turn_complete" for e in events):
                 msg = ws.receive()
@@ -499,4 +524,40 @@ def test_ws_tool_call_and_cancellation_safety() -> None:
                 and e.get("status") == "completed"
                 for e in events
             )
+            ws.send_text(json.dumps({"type": "stop"}))
+            import time
+            time.sleep(0.05)
+
+
+def test_send_whatsapp_hisaab_demo_mode_anil_and_override() -> None:
+    db = _seeded_db()
+    executor = ToolExecutor(db, "store_sharma_kirana", "sess-hisaab")
+
+    # Search "Anil ji" -> finds Anil Sharma
+    search_res, _ = executor.execute("search_customer", {"query": "Anil ji"})
+    assert search_res["ok"] is True
+    assert search_res["count"] == 1
+    assert search_res["customers"][0]["customer_id"] == "cust_anil_sharma"
+
+    # Uses customer's saved phone from Firestore when no override given
+    res1, _ = executor.execute(
+        "send_whatsapp_hisaab",
+        {"customer_id": "cust_anil_sharma"},
+    )
+    assert res1["ok"] is True
+    assert res1["channel"] == "WHATSAPP_DEMO"
+    assert res1["sent_to"] == "+919800000106"
+    assert res1["balance_paise"] == 95000
+    assert "Anil Sharma" in res1["display_message"]
+
+    # Uses runtime phone_override when shopkeeper speaks a phone number
+    res2, _ = executor.execute(
+        "send_whatsapp_hisaab",
+        {"customer_id": "cust_suresh_patel", "phone_override": "9876543210"},
+    )
+    assert res2["ok"] is True
+    assert res2["sent_to"] == "9876543210"
+    assert res2["balance_paise"] == 85000
+
+
 

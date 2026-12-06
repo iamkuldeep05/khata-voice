@@ -1,3 +1,3 @@
 condition,utterances,p50_latency_ms,p95_latency_ms,customer_accuracy_pct,amount_accuracy_pct,items_accuracy_pct,complete_tx_accuracy_pct,tx_completion_rate_pct,correction_success_pct,duplicates_prevented,human_approval_rate_pct,automation_rate_pct,avg_time_saved_s,avg_cost_per_tx_usd,pricing_input_per_1m_usd,pricing_output_per_1m_usd
-clean,25,1421.8,1827.7,100.0,100.0,100.0,92.0,92.0,100.0,17,12.0,68.0,17.56,0.009646,3.0,12.0
-noisy,25,1339.3,1804.2,100.0,100.0,100.0,92.0,92.0,100.0,17,12.0,68.0,17.39,0.00967,3.0,12.0
+clean,35,1495.4,1751.7,100.0,100.0,100.0,100.0,100.0,100.0,25,11.4,71.4,17.82,0.011233,3.0,12.0
+noisy,35,1434.5,1651.8,97.1,91.4,94.3,88.6,94.3,66.7,24,11.4,68.6,17.29,0.011093,3.0,12.0
