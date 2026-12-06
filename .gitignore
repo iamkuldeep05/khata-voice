@@ -37,3 +37,7 @@ credentials.json
 # OS files
 .DS_Store
 Thumbs.db
+
+# Submission & idea decks (upload directly to hackathon portal; do not expose credentials on GitHub)
+/Khata_Voice_Idea_Deck_final (1).pdf
+/Khata_Voice_Prototype_Deck_final.pdf
